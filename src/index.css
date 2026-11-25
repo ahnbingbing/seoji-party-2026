@@ -1,0 +1,27 @@
+@import url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Galmuri11', monospace;
+  --font-display: 'Galmuri11', monospace;
+  --font-pixel: 'Galmuri11', monospace;
+  --breakpoint-md: 800px;
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: .35; filter: brightness(.9); }
+  45% { opacity: 1; filter: brightness(1.35) drop-shadow(0 0 4px #f7d58a88); }
+  70% { opacity: .65; filter: brightness(1); }
+}
+@keyframes arrive {
+  from { transform: translateY(4px); }
+  to { transform: translateY(0); }
+}
+@keyframes star-drift {
+  0%, 100% { transform: translate(-2px, 3px) rotate(-12deg) scale(.9); }
+  50% { transform: translate(3px, -6px) rotate(14deg) scale(1.1); }
+}
+@keyframes popup-in {
+  from { transform: translateY(8px) scale(.94); }
+  to { transform: translateY(0) scale(1); }
+}
