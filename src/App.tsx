@@ -317,7 +317,6 @@ function PartyApp() {
         </div>
         <button onClick={() => navigate('home')} className="mt-6 min-h-12 w-full rounded-sm bg-[#234c3a] text-sm font-semibold text-[#fff6df] focus-visible:ring-2 focus-visible:ring-[#a68447] active:scale-[.98]">편지 쓰러 돌아가기</button>
       </section>}
-      <p className="relative mt-5 text-center text-[10px] text-[#fff1df99]">화면 버전 6</p>
     </main>
     {showSuccess && <SuccessPopup onClose={() => setShowSuccess(false)} />}
   </div>;
