@@ -337,7 +337,8 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   for (const paragraph of text.split('\n')) {
     let line = '';
     for (const ch of Array.from(paragraph)) {
-      if (line && ctx.measureText(line + ch).width > maxWidth) { lines.push(line); line = ch === ' ' ? '' : ch; }
+      // 마침표나 쉼표가 줄 맨 앞에 오지 않도록, 닫는 문장부호는 앞 줄 끝에 붙인다.
+      if (line && ctx.measureText(line + ch).width > maxWidth && !'.,!?…~)]}'.includes(ch)) { lines.push(line); line = ch === ' ' ? '' : ch; }
       else line += ch;
     }
     lines.push(line);
@@ -349,11 +350,11 @@ async function buildLetterImage(name: string, letters: string[], heading: string
   const FONT = "Galmuri11, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
   try { await Promise.all([document.fonts.load(`400 34px Galmuri11`, name + letters.join('')), document.fonts.load(`700 34px Galmuri11`, name + heading)]); } catch { /* 기본 글꼴로 그린다 */ }
   const [wreath, santa] = await Promise.all([loadImage(imgWreath), loadImage(imgSanta)]);
-  const W = 1080, PAD = 64, CARD_PAD = 44, GAP = 36, BODY = 34, LINE = 54;
+  const W = 1080, PAD = 64, CASE = 26, LCD_PAD = 36, TOP = 54, FOOT = 58, BTN = 58, GAP = 40, BODY = 34, LINE = 54;
   const probe = document.createElement('canvas').getContext('2d')!;
   probe.font = `400 ${BODY}px ${FONT}`;
-  const blocks = letters.map(text => wrapText(probe, text, W - PAD * 2 - CARD_PAD * 2));
-  const heights = blocks.map(lines => CARD_PAD * 2 + 44 + lines.length * LINE);
+  const blocks = letters.map(text => wrapText(probe, text, W - PAD * 2 - CASE * 2 - LCD_PAD * 2));
+  const heights = blocks.map(lines => CASE + TOP + LCD_PAD + lines.length * LINE + FOOT + BTN + CASE);
   const HEADER = 430, FOOTER = 230;
   const H = HEADER + heights.reduce((sum, h) => sum + h + GAP, 0) + FOOTER;
   // 휴대폰 브라우저의 canvas 크기 한도를 넘지 않도록 필요하면 축소한다.
@@ -373,14 +374,39 @@ async function buildLetterImage(name: string, letters: string[], heading: string
   ctx.fillStyle = '#fff1cf'; ctx.font = `700 44px ${FONT}`; ctx.fillText(`${name}님에게`, PAD, 262);
   ctx.font = `400 36px ${FONT}`; ctx.fillText(`따수운 마음 ${letters.length}통이 도착했어요.`, PAD, 330);
   let y = HEADER;
+  const two = (n: number) => String(n).padStart(2, '0');
   blocks.forEach((lines, index) => {
     const h = heights[index], w = W - PAD * 2;
-    ctx.fillStyle = '#4e1714'; ctx.fillRect(PAD + 8, y + 8, w, h);
-    ctx.fillStyle = '#3e3025'; ctx.fillRect(PAD, y, w, h);
-    ctx.fillStyle = '#fffaf3'; ctx.fillRect(PAD + 4, y + 4, w - 8, h - 8);
-    ctx.fillStyle = '#8b2d32'; ctx.font = `700 26px ${FONT}`; ctx.fillText(`편지 ${index + 1}`, PAD + CARD_PAD, y + CARD_PAD - 6);
-    ctx.fillStyle = '#3f3929'; ctx.font = `400 ${BODY}px ${FONT}`;
-    lines.forEach((line, i) => ctx.fillText(line, PAD + CARD_PAD, y + CARD_PAD + 44 + i * LINE + (LINE - BODY) / 2));
+    // 본체
+    ctx.fillStyle = '#19372d'; ctx.fillRect(PAD + 8, y + 10, w, h);
+    ctx.fillStyle = '#192f2a'; ctx.fillRect(PAD, y, w, h);
+    ctx.fillStyle = '#294e42'; ctx.fillRect(PAD + 4, y + 4, w - 8, h - 8);
+    // 위쪽 표시줄
+    ctx.fillStyle = '#e0e8bc'; ctx.font = `400 24px ${FONT}`;
+    ctx.textAlign = 'left'; ctx.fillText('▂▄▆', PAD + CASE + 4, y + CASE + 4);
+    ctx.textAlign = 'center'; ctx.fillText(`수신 ${two(index + 1)} / ${two(letters.length)}`, W / 2, y + CASE + 4);
+    ctx.textAlign = 'right'; ctx.fillText('▰▰▱', W - PAD - CASE - 4, y + CASE + 4);
+    ctx.textAlign = 'left';
+    // 액정
+    const lx = PAD + CASE, ly = y + CASE + TOP, lw = w - CASE * 2, lh = LCD_PAD + lines.length * LINE + FOOT;
+    ctx.fillStyle = '#172b25'; ctx.fillRect(lx, ly, lw, lh);
+    ctx.fillStyle = '#dbe3b3'; ctx.fillRect(lx + 4, ly + 4, lw - 8, lh - 8);
+    ctx.fillStyle = '#b7c18f'; ctx.fillRect(lx + 4, ly + 4, lw - 8, 6);
+    ctx.fillStyle = '#30422d'; ctx.font = `400 ${BODY}px ${FONT}`;
+    lines.forEach((line, i) => ctx.fillText(line, lx + LCD_PAD, ly + LCD_PAD + i * LINE + (LINE - BODY) / 2 - 6));
+    const fy = ly + LCD_PAD + lines.length * LINE;
+    ctx.fillStyle = '#8b9a6b'; for (let x = lx + LCD_PAD; x < lx + lw - LCD_PAD; x += 14) ctx.fillRect(x, fy, 8, 2);
+    ctx.fillStyle = '#5a6b4a'; ctx.font = `400 24px ${FONT}`;
+    ctx.fillText('1004', lx + LCD_PAD, fy + 14);
+    ctx.textAlign = 'right'; ctx.fillText('END ■', lx + lw - LCD_PAD, fy + 14); ctx.textAlign = 'left';
+    // 아래쪽 스피커와 버튼
+    const by = ly + lh + 22;
+    ctx.fillStyle = '#14271f'; for (let i = 0; i < 5; i++) ctx.fillRect(lx + 6 + i * 16, by + 8, 8, 8);
+    ['#8b2d32', '#e7c561', '#cdd6a8'].forEach((color, i) => {
+      const bx = lx + lw - 6 - (3 - i) * 74 + 10;
+      ctx.fillStyle = '#14271f'; ctx.fillRect(bx - 2, by - 2, 62, 28);
+      ctx.fillStyle = color; ctx.fillRect(bx, by, 58, 22);
+    });
     y += h + GAP;
   });
   ctx.drawImage(santa, W - PAD - 150, y + 10, 150, 150 * santa.height / santa.width);
@@ -443,9 +469,16 @@ function InboxApp({ token }: { token: string }) {
       </section>
       {letters.length > 0 && <>
         <ol className="relative mt-5 flex flex-col gap-4">
-          {letters.map((text, index) => <li key={index} className="border-2 border-[#3e3025] px-4 py-4 shadow-[4px_4px_0_#4e1714]" style={paper}>
-            <span className="font-pixel text-xs font-semibold text-[#8b2d32]">편지 {index + 1}</span>
-            <p className="mt-1 whitespace-pre-wrap break-words font-pixel text-[15px] leading-7">{text}</p>
+          {letters.map((text, index) => <li key={index} className="rounded-[10px] border-2 border-[#192f2a] bg-[#294e42] p-2.5 shadow-[4px_5px_0_#19372d]">
+            <div className="mb-1.5 flex items-center justify-between px-1 font-pixel text-[11px] text-[#e0e8bc]"><span aria-hidden="true">▂▄▆</span><span>수신 {String(index + 1).padStart(2, '0')} / {String(letters.length).padStart(2, '0')}</span><span aria-hidden="true">▰▰▱</span></div>
+            <div className="border-2 border-[#172b25] bg-[#dbe3b3] px-3.5 pb-2 pt-3 text-[#30422d] shadow-[inset_0_3px_0_#b7c18f]">
+              <p className="whitespace-pre-wrap break-words font-pixel text-[15px] leading-7">{text}</p>
+              <div className="mt-2 flex items-center justify-between border-t border-dashed border-[#8b9a6b] pt-1.5 font-pixel text-[11px] text-[#5a6b4a]" aria-hidden="true"><span>1004</span><span>END ■</span></div>
+            </div>
+            <div className="mt-2 flex items-center justify-between px-1" aria-hidden="true">
+              <span className="flex gap-1">{[0, 1, 2, 3, 4].map(i => <span key={i} className="h-1 w-1 rounded-full bg-[#14271f]" />)}</span>
+              <span className="flex items-center gap-1.5"><span className="h-3 w-6 rounded-full border border-[#14271f] bg-[#8b2d32] shadow-[0_1px_0_#14271f]" /><span className="h-3 w-6 rounded-full border border-[#14271f] bg-[#e7c561] shadow-[0_1px_0_#14271f]" /><span className="h-3 w-6 rounded-full border border-[#14271f] bg-[#cdd6a8] shadow-[0_1px_0_#14271f]" /></span>
+            </div>
           </li>)}
         </ol>
         <button type="button" onClick={saveImage} disabled={saving} className="relative mt-6 flex min-h-12 w-full items-center justify-center gap-2 border-2 border-[#583222] bg-[#f2cd6c] px-4 py-3 font-semibold text-[#552219] shadow-[3px_4px_0_#583222] focus-visible:ring-2 focus-visible:ring-white active:translate-y-0.5 disabled:opacity-60"><Icon kind="mail" />{saving ? '이미지를 만드는 중…' : '받은 편지를 이미지로 저장'}</button>
