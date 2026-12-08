@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import qrcode from 'qrcode-generator';
 import imgLoading from './assets/loading.webp';
 import imgWreath from './assets/wreath.webp';
 import imgSanta from './assets/santa.webp';
@@ -407,6 +408,10 @@ function InboxApp({ token }: { token: string }) {
     return () => { alive = false; };
   }, [token]);
   const letters = data?.letters ?? [];
+  // 이 편지함 주소의 QR. PC에서 연 화면을 개인 휴대폰으로 옮겨 열 때 쓴다.
+  const [qrSvg] = useState(() => {
+    try { const qr = qrcode(0, 'M'); qr.addData(window.location.href); qr.make(); return qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true }); } catch { return ''; }
+  });
   async function saveImage() {
     if (saving || !data?.name || !letters.length) return;
     setSaving(true); setSaveNote('');
@@ -452,6 +457,11 @@ function InboxApp({ token }: { token: string }) {
         <button type="button" onClick={saveImage} disabled={saving} className="relative mt-6 flex min-h-12 w-full items-center justify-center gap-2 border-2 border-[#583222] bg-[#f2cd6c] px-4 py-3 font-semibold text-[#552219] shadow-[3px_4px_0_#583222] focus-visible:ring-2 focus-visible:ring-white active:translate-y-0.5 disabled:opacity-60"><Icon kind="mail" />{saving ? '이미지를 만드는 중…' : '받은 편지를 이미지로 저장'}</button>
         {saveNote && <p className="relative mt-3 text-center font-pixel text-xs leading-5 text-[#fff1df]" role="status">{saveNote}</p>}
         {preview && <img src={preview} alt={`${data?.name ?? ''}님이 받은 편지 모음 이미지`} className="relative mt-3 w-full border-2 border-[#f2cd79]" />}
+        <div className="relative mt-5 border-2 border-[#3e3025] px-4 py-4 shadow-[4px_4px_0_#4e1714]" style={paper}>
+          <p className="font-pixel text-[13px] font-semibold leading-6 text-[#8b2d32]">이미지 저장이 안 되나요?</p>
+          <p className="mt-1 font-pixel text-[13px] leading-6">회사 Slack에서 연 화면에서는 저장이 막혀 있어요. PC에서 이 화면을 열고, 아래 QR을 개인 휴대폰 카메라로 찍어 개인 브라우저로 열면 저장할 수 있어요.</p>
+          {qrSvg && <div role="img" aria-label="이 편지함 주소로 연결되는 QR 코드" className="mx-auto mt-3 w-40 border-2 border-[#3e3025] bg-white" dangerouslySetInnerHTML={{ __html: qrSvg }} />}
+        </div>
       </>}
       <p className="relative mt-6 text-center font-pixel text-xs leading-5 text-[#fff1dfcc]">이 주소는 본인만 볼 수 있는 편지함이에요.<br />다른 사람에게 공유하지 말아 주세요.</p>
     </main>
