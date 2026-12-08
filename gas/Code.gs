@@ -4,21 +4,23 @@
  * 화면은 GitHub Pages에 있고, 이 스크립트는 Google Sheet를 읽고 쓰는 서버 역할만 합니다.
  *   GET  ?action=config        : 화면에 필요한 이름, 문구, 금액, 전체 통수
  *   POST {action:"send", ...}  : 익명 편지 저장
+ *   POST {action:"inbox", k}   : 개인 토큰에 해당하는 사람이 받은 편지
  *
  * Sheet 구성
  *   설정   : 행사 이름, 연도, 선물 상한, 글자 수, 편지 접수 열림/마감, 회차
- *   멤버   : 참가자 이름 (A열)
+ *   멤버   : 참가자 이름 (A열), 받은 편지함 토큰 (B열)
  *   안내   : 화이트 엘리펀트 진행 순서와 규칙
  *   Thanks : 참석자가 남긴 편지 기록 (자동으로 쌓임)
  */
 const SH = { C: '설정', M: '멤버', G: '안내', T: 'Thanks' };
-const KEY = { TITLE: '행사 이름', YEAR: '연도', PRICE: '선물 상한(원)', MAX: '메시지 최대 글자', OPEN: '편지 접수', ROUND: '회차' };
+const KEY = { TITLE: '행사 이름', YEAR: '연도', PRICE: '선물 상한(원)', MAX: '메시지 최대 글자', OPEN: '편지 접수', ROUND: '회차', INBOX: '받은 편지 공개' };
 const DEFAULT_SETTINGS = [
   [KEY.TITLE, '서지실 송년회', '화면 맨 위 제목'],
   [KEY.YEAR, 2026, '제목 앞에 붙는 연도'],
   [KEY.PRICE, 25000, '안내 화면에 표시되는 선물 금액 상한. 안내 시트의 {상한} 자리에도 들어갑니다.'],
   [KEY.MAX, 300, '편지 한 통의 최대 글자 수'],
   [KEY.OPEN, '열림', '열림 또는 마감. 마감이면 편지를 받지 않습니다.'],
+  [KEY.INBOX, '닫힘', '공개 또는 닫힘. 공개이면 각자의 개인 주소에서 받은 편지가 보입니다.'],
   [KEY.ROUND, 1, '숫자를 바꾸면 모든 참석자 화면의 "이미 보낸 동료" 표시가 풀립니다. 테스트 후 본 행사 전에 올려 주세요.']
 ];
 const DEFAULT_GUIDE = [
@@ -43,6 +45,9 @@ function onOpen() {
     .addSeparator()
     .addItem('편지 접수 열기', 'openLetters')
     .addItem('편지 접수 마감', 'closeLetters')
+    .addSeparator()
+    .addItem('받은 편지 공개하기', 'openInbox')
+    .addItem('받은 편지 닫기', 'closeInbox')
     .addToUi();
 }
 
@@ -66,27 +71,33 @@ function setupSheets() {
   const names = [];
   for (let i = 1; i <= 12; i++) names.push(['참가자' + i]);
   mk(SH.C, ['항목', '값', '설명'], DEFAULT_SETTINGS);
-  mk(SH.M, ['이름'], names);
+  mk(SH.M, ['이름', '받은 편지 토큰'], names);
   mk(SH.G, ['구분', '내용'], DEFAULT_GUIDE);
   mk(SH.T, ['시각', '받는 사람', '메시지', '묶음 ID'], null);
   CacheService.getScriptCache().remove('cfg');
   ss.toast('멤버 시트 A열의 이름을 실제 참석자로 바꿔 주세요. 웹 앱 배포는 한 번만 하면 됩니다.', '시트 준비 완료', 8);
 }
 
-function openLetters() { setOpen_(true); }
-function closeLetters() { setOpen_(false); }
-function setOpen_(on) {
+function openLetters() { setSetting_(KEY.OPEN, '열림', '편지를 다시 받습니다.'); }
+function closeLetters() { setSetting_(KEY.OPEN, '마감', '편지 접수를 마감했습니다.'); }
+function openInbox() { setSetting_(KEY.INBOX, '공개', '각자의 개인 주소에서 받은 편지가 보입니다.'); }
+function closeInbox() { setSetting_(KEY.INBOX, '닫힘', '받은 편지함을 닫았습니다.'); }
+
+/** 설정 시트의 항목 값을 바꾼다. 항목이 없으면 맨 아래에 추가한다. */
+function setSetting_(key, value, message) {
   const sh = sheet_(SH.C);
   const rows = sh.getDataRange().getValues();
+  let row = -1;
   for (let i = 1; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === KEY.OPEN) {
-      sh.getRange(i + 1, 2).setValue(on ? '열림' : '마감');
-      CacheService.getScriptCache().remove('cfg');
-      SpreadsheetApp.getActive().toast(on ? '편지를 다시 받습니다.' : '편지 접수를 마감했습니다.', 'Thanks to', 5);
-      return;
-    }
+    if (String(rows[i][0]).trim() === key) { row = i + 1; break; }
   }
-  throw new Error('설정 시트에 "' + KEY.OPEN + '" 항목이 없습니다.');
+  if (row < 0) {
+    row = sh.getLastRow() + 1;
+    sh.getRange(row, 1).setValue(key);
+  }
+  sh.getRange(row, 2).setValue(value);
+  CacheService.getScriptCache().remove('cfg');
+  SpreadsheetApp.getActive().toast(message, 'Thanks to', 5);
 }
 
 /* ---------- 웹 앱 ---------- */
@@ -105,6 +116,7 @@ function doPost(e) {
     return json_({ ok: false, error: '요청 형식이 올바르지 않습니다.' });
   }
   if (p && p.action === 'send') return json_(sendThanks(p));
+  if (p && p.action === 'inbox') return json_(inbox(p));
   return json_({ ok: false, error: '알 수 없는 요청입니다.' });
 }
 
@@ -159,6 +171,38 @@ function sendThanks(p) {
     } finally {
       lock.releaseLock();
     }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
+/**
+ * 개인 토큰으로 자기가 받은 편지만 돌려준다.
+ * 토큰은 멤버 시트 B열에 있고, 다른 사람의 편지나 명단은 응답에 포함하지 않는다.
+ */
+function inbox(p) {
+  try {
+    const k = String((p && p.k) || '').trim();
+    if (!/^[A-Za-z0-9]{8,64}$/.test(k)) throw new Error('주소가 올바르지 않아요. 받은 QR을 다시 찍어 주세요.');
+    const rowsOf = function (name) {
+      const sh = sheet_(name);
+      return sh.getLastRow() < 2 ? [] : sh.getDataRange().getValues().slice(1);
+    };
+    let name = '';
+    rowsOf(SH.M).forEach(function (r) {
+      if (!name && String(r[1] == null ? '' : r[1]).trim() === k) name = String(r[0]).trim();
+    });
+    if (!name) throw new Error('주소가 올바르지 않아요. 받은 QR을 다시 찍어 주세요.');
+    let open = false;
+    rowsOf(SH.C).forEach(function (r) {
+      if (String(r[0]).trim() === KEY.INBOX) open = String(r[1] == null ? '' : r[1]).trim() === '공개';
+    });
+    if (!open) return { ok: true, name: name, open: false, letters: [] };
+    const letters = [];
+    rowsOf(SH.T).forEach(function (r) {
+      if (String(r[1]).trim() === name && r[2] !== '') letters.push(String(r[2]));
+    });
+    return { ok: true, name: name, open: true, letters: letters };
   } catch (err) {
     return { ok: false, error: String(err && err.message || err) };
   }

@@ -322,7 +322,143 @@ function PartyApp() {
   </div>;
 }
 
+/* ---------- 받은 편지함: 개인 주소(#k=토큰)로 들어온 사람에게 자기 편지만 보여 준다 ---------- */
+type InboxResult = { ok: boolean; error?: string; name?: string; open?: boolean; letters?: string[] };
+function inboxToken(): string {
+  const match = window.location.hash.match(/[#&]k=([A-Za-z0-9]{8,64})/);
+  return match ? match[1] : '';
+}
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src; });
+}
+// 글자 단위로 줄을 나눈다(한글은 띄어쓰기 없이도 줄바꿈되어야 한다).
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const ch of Array.from(paragraph)) {
+      if (line && ctx.measureText(line + ch).width > maxWidth) { lines.push(line); line = ch === ' ' ? '' : ch; }
+      else line += ch;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+// 받은 편지 전체를 세로로 긴 PNG 한 장으로 그린다.
+async function buildLetterImage(name: string, letters: string[], heading: string): Promise<Blob> {
+  const FONT = "Galmuri11, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
+  try { await Promise.all([document.fonts.load(`400 34px Galmuri11`, name + letters.join('')), document.fonts.load(`700 34px Galmuri11`, name + heading)]); } catch { /* 기본 글꼴로 그린다 */ }
+  const [wreath, santa] = await Promise.all([loadImage(imgWreath), loadImage(imgSanta)]);
+  const W = 1080, PAD = 64, CARD_PAD = 44, GAP = 36, BODY = 34, LINE = 54;
+  const probe = document.createElement('canvas').getContext('2d')!;
+  probe.font = `400 ${BODY}px ${FONT}`;
+  const blocks = letters.map(text => wrapText(probe, text, W - PAD * 2 - CARD_PAD * 2));
+  const heights = blocks.map(lines => CARD_PAD * 2 + 44 + lines.length * LINE);
+  const HEADER = 430, FOOTER = 230;
+  const H = HEADER + heights.reduce((sum, h) => sum + h + GAP, 0) + FOOTER;
+  // 휴대폰 브라우저의 canvas 크기 한도를 넘지 않도록 필요하면 축소한다.
+  const scale = Math.min(1, 16000 / H, Math.sqrt(15000000 / (W * H)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale);
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#891715'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#edb65a40';
+  for (let y = 8; y < H; y += 16) for (let x = 8; x < W; x += 16) ctx.fillRect(x, y, 2, 2);
+  ctx.textBaseline = 'top';
+  ctx.drawImage(wreath, PAD, 56, 150, 150 * wreath.height / wreath.width);
+  ctx.fillStyle = '#ffe0a0'; ctx.font = `400 30px ${FONT}`; ctx.fillText(heading, PAD + 180, 78);
+  ctx.fillStyle = '#5b1713'; ctx.font = `700 76px ${FONT}`; ctx.fillText('Thanks to', PAD + 184, 124);
+  ctx.fillStyle = '#fff1cf'; ctx.fillText('Thanks to', PAD + 180, 120);
+  ctx.fillStyle = '#fff1cf'; ctx.font = `700 44px ${FONT}`; ctx.fillText(`${name}님에게`, PAD, 262);
+  ctx.font = `400 36px ${FONT}`; ctx.fillText(`따수운 마음 ${letters.length}통이 도착했어요.`, PAD, 330);
+  let y = HEADER;
+  blocks.forEach((lines, index) => {
+    const h = heights[index], w = W - PAD * 2;
+    ctx.fillStyle = '#4e1714'; ctx.fillRect(PAD + 8, y + 8, w, h);
+    ctx.fillStyle = '#3e3025'; ctx.fillRect(PAD, y, w, h);
+    ctx.fillStyle = '#fffaf3'; ctx.fillRect(PAD + 4, y + 4, w - 8, h - 8);
+    ctx.fillStyle = '#8b2d32'; ctx.font = `700 26px ${FONT}`; ctx.fillText(`편지 ${index + 1}`, PAD + CARD_PAD, y + CARD_PAD - 6);
+    ctx.fillStyle = '#3f3929'; ctx.font = `400 ${BODY}px ${FONT}`;
+    lines.forEach((line, i) => ctx.fillText(line, PAD + CARD_PAD, y + CARD_PAD + 44 + i * LINE + (LINE - BODY) / 2));
+    y += h + GAP;
+  });
+  ctx.drawImage(santa, W - PAD - 150, y + 10, 150, 150 * santa.height / santa.width);
+  ctx.fillStyle = '#ffe0a0'; ctx.font = `400 30px ${FONT}`; ctx.fillText('올 한 해도 고마웠어요.', PAD, y + 62);
+  ctx.fillStyle = '#fff1cf'; ctx.font = `700 34px ${FONT}`; ctx.fillText(heading, PAD, y + 108);
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('이미지를 만들지 못했어요.')), 'image/png'));
+}
+
+function InboxApp({ token }: { token: string }) {
+  const base = BOOT ?? DEFAULTS;
+  const heading = `${base.year} ${base.title}`;
+  const [data, setData] = useState<InboxResult | null>(null);
+  const [problem, setProblem] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState('');
+  const [saveNote, setSaveNote] = useState('');
+  useEffect(() => {
+    let alive = true;
+    api<InboxResult>('inbox', { k: token }).then(result => {
+      if (!alive) return;
+      if (!result.ok) setProblem(result.error || '편지를 불러오지 못했어요.'); else setData(result);
+    }).catch(() => { if (alive) setProblem('연결이 원활하지 않아요. 잠시 후 다시 열어 주세요.'); });
+    return () => { alive = false; };
+  }, [token]);
+  const letters = data?.letters ?? [];
+  async function saveImage() {
+    if (saving || !data?.name || !letters.length) return;
+    setSaving(true); setSaveNote('');
+    try {
+      const blob = await buildLetterImage(data.name, letters, heading);
+      const file = new File([blob], `thanks-to-${data.name}.png`, { type: 'image/png' });
+      const url = URL.createObjectURL(blob);
+      setPreview(old => { if (old) URL.revokeObjectURL(old); return url; });
+      const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+      let shared = false;
+      if (nav.canShare?.({ files: [file] }) && /Android|iPhone|iPad|iPod/i.test(nav.userAgent)) {
+        try { await nav.share({ files: [file] }); shared = true; } catch { /* 공유 창을 닫은 경우: 아래 미리보기로 저장할 수 있다 */ }
+      }
+      if (!shared) { const link = document.createElement('a'); link.href = url; link.download = file.name; document.body.appendChild(link); link.click(); link.remove(); }
+      setSaveNote('이미지를 만들었어요. 저장되지 않았다면 아래 이미지를 길게 눌러 저장해 주세요.');
+    } catch { setSaveNote('이미지를 만들지 못했어요. 다시 눌러 주세요.'); }
+    finally { setSaving(false); }
+  }
+  return <div className="relative min-h-dvh overflow-x-hidden bg-[#891715] bg-[radial-gradient(#edb65a30_1px,transparent_1px)] bg-size-[8px_8px] font-sans text-[#3f3929] selection:bg-[#f2cd64] md:h-full md:min-h-0 md:overflow-y-auto md:overscroll-contain md:[scrollbar-width:none] md:[&::-webkit-scrollbar]:hidden">
+    <main className="relative mx-auto min-h-dvh w-full max-w-[480px] px-5 pb-[max(28px,env(safe-area-inset-bottom))] pt-[max(44px,calc(env(safe-area-inset-top)+12px))] motion-safe:animate-[arrive_.4s_ease-out] md:min-h-full md:pt-14">
+      <Decorations />
+      <header className="relative mb-5 grid grid-cols-[44px_1fr_44px] items-center gap-2">
+        <OriginalImage src={imgWreath} alt="리스 속 춘식이" className="h-11 w-11 object-contain" />
+        <h1 className="min-w-0 text-center font-display text-[22px] leading-relaxed tracking-[-1px] text-[#fff1cf] [text-shadow:2px_2px_0_#5b1713]"><span className="mr-2 text-sm text-[#ffe0a0]">{base.year}</span>{base.title}</h1>
+        <span aria-hidden="true" className="h-11 w-11" />
+      </header>
+      <section className="relative border-2 border-[#192f2a] bg-[#294e42] p-3 shadow-[4px_5px_0_#19372d]">
+        <div className="mb-2 flex items-center justify-between font-pixel text-xs text-[#e0e8bc]"><span>서지실 호출기</span><span>익명 편지 · 수신 완료</span></div>
+        <div className="border-2 border-[#172b25] bg-[#dbe3b3] px-4 py-4 text-[#30422d]">
+          <h2 className="font-display text-3xl">Thanks to</h2>
+          {!data && !problem && <p className="mt-2 font-pixel text-sm leading-6" role="status">편지함을 여는 중이에요.</p>}
+          {problem && <p className="mt-2 font-pixel text-sm leading-6" role="alert">{problem}</p>}
+          {data && <p className="mt-2 font-pixel text-sm leading-6"><strong className="text-[#8b2d32]">{data.name}</strong>님에게 {data.open === false ? '온 편지를 포장하고 있어요. 조금만 기다려 주세요.' : letters.length ? `따수운 마음 ${letters.length}통이 도착했어요.` : '아직 도착한 편지가 없어요.'}</p>}
+        </div>
+      </section>
+      {letters.length > 0 && <>
+        <ol className="relative mt-5 flex flex-col gap-4">
+          {letters.map((text, index) => <li key={index} className="border-2 border-[#3e3025] px-4 py-4 shadow-[4px_4px_0_#4e1714]" style={paper}>
+            <span className="font-pixel text-xs font-semibold text-[#8b2d32]">편지 {index + 1}</span>
+            <p className="mt-1 whitespace-pre-wrap break-words font-pixel text-[15px] leading-7">{text}</p>
+          </li>)}
+        </ol>
+        <button type="button" onClick={saveImage} disabled={saving} className="relative mt-6 flex min-h-12 w-full items-center justify-center gap-2 border-2 border-[#583222] bg-[#f2cd6c] px-4 py-3 font-semibold text-[#552219] shadow-[3px_4px_0_#583222] focus-visible:ring-2 focus-visible:ring-white active:translate-y-0.5 disabled:opacity-60"><Icon kind="mail" />{saving ? '이미지를 만드는 중…' : '받은 편지를 이미지로 저장'}</button>
+        {saveNote && <p className="relative mt-3 text-center font-pixel text-xs leading-5 text-[#fff1df]" role="status">{saveNote}</p>}
+        {preview && <img src={preview} alt={`${data?.name ?? ''}님이 받은 편지 모음 이미지`} className="relative mt-3 w-full border-2 border-[#f2cd79]" />}
+      </>}
+      <p className="relative mt-6 text-center font-pixel text-xs leading-5 text-[#fff1dfcc]">이 주소는 본인만 볼 수 있는 편지함이에요.<br />다른 사람에게 공유하지 말아 주세요.</p>
+    </main>
+  </div>;
+}
+
 function App() {
+  const token = inboxToken();
   return <div className="relative min-h-dvh overflow-x-hidden md:flex md:items-center md:justify-center md:px-8 md:py-8" style={tartan}>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 hidden bg-[radial-gradient(ellipse_at_50%_30%,#fff1c514,transparent_60%),linear-gradient(#071e1720,#071e1780)] md:block" />
     <div className="relative w-full md:h-[min(860px,calc(100dvh-64px))] md:w-[414px] md:shrink-0 md:rounded-[56px] md:border-[9px] md:border-[#171719] md:bg-[#171719] md:shadow-[0_0_0_2px_#8e8b80,0_0_0_4px_#333436,0_35px_75px_-10px_#000b,12px_10px_25px_#0005,inset_0_0_0_1px_#555]">
@@ -330,7 +466,7 @@ function App() {
       <div aria-hidden="true" className="pointer-events-none absolute -left-[13px] top-40 hidden h-14 w-1 rounded-l-sm bg-[#6d6d69] md:block" />
       <div aria-hidden="true" className="pointer-events-none absolute -right-[13px] top-40 hidden h-20 w-1 rounded-r-sm bg-[#6d6d69] md:block" />
       <div className="relative w-full md:h-full md:overflow-hidden md:rounded-[46px] md:bg-[#891715] md:[isolation:isolate]">
-        <PartyApp />
+        {token ? <InboxApp token={token} /> : <PartyApp />}
         <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-3 z-40 hidden h-7 w-[108px] -translate-x-1/2 items-center justify-end rounded-full border border-[#252527] bg-[#09090b] pr-2.5 shadow-[0_1px_1px_#0005] md:flex"><span className="h-2.5 w-2.5 rounded-full border border-[#20243a] bg-[radial-gradient(circle_at_35%_35%,#304570,#101321_65%)]" /></div>
         <div aria-hidden="true" className="pointer-events-none absolute bottom-2 left-1/2 z-40 hidden h-1 w-28 -translate-x-1/2 rounded-full bg-[#fff8df] shadow-[0_0_2px_#0009] md:block" />
       </div>
